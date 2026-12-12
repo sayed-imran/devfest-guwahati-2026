@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chai-catch
+  labels: { app: chai-catch }
+spec:
+  replicas: 1              # the workshop allows a single replica per student
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app: chai-catch }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1          # start the new pod first...
+      maxUnavailable: 0    # ...and only stop the old one once the new one is ready
+  template:
+    metadata:
+      labels: { app: chai-catch }
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: game
+          # Ready-made workshop image, so this file works as is. Built and pushed your own?
+          # Use it here instead, e.g. docker.io/<your-username>/chai-catch:v1
+          image: docker.io/sayedimran/chai-catch:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef: { name: chai-catch-config }
+          env:
+            - name: APP_VERSION
+              value: "v1"
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: RESET_TOKEN          # create it first: see README (kubectl create secret ...)
+              valueFrom:
+                secretKeyRef: { name: chai-catch-secret, key: reset-token, optional: true }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+          readinessProbe:          # "send me traffic?"  fails -> removed from the Service
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:           # "am I alive?"       fails -> container restarted
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }

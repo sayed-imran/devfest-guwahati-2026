@@ -1,0 +1,10 @@
+.local/
+__pycache__/
+*.pyc
+kubeconfig*.yaml
+.DS_Store
+node_modules/
+cluster/
+portal/
+scripts/
+work/

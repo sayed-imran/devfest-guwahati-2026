@@ -1,0 +1,9 @@
+{
+  "name": "chai-catch",
+  "version": "1.0.0",
+  "description": "DevFest Guwahati 2026 workshop game: catch tea leaves, deploy to Kubernetes.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "license": "Apache-2.0",
+  "private": true
+}

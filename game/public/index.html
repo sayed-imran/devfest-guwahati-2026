@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Chai Catch</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3C8 9 7 20 16 29c9-9 8-20 0-26z' fill='%2334A853'/></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="gamosa" aria-hidden="true"></div>
+  <main>
+    <header>
+      <h1 id="title">Chai Catch</h1>
+      <p id="welcome">Catch the tea leaves, dodge the bugs!</p>
+    </header>
+
+    <div class="stage">
+      <canvas id="game" width="480" height="640" aria-label="Chai Catch game"></canvas>
+
+      <div class="overlay" id="start">
+        <div class="panel">
+          <div class="legend">
+            <span><i class="leaf"></i> leaf +1</span>
+            <span><i class="gold"></i> golden leaf +5</span>
+            <span><i class="cup"></i> chai +1 life</span>
+            <span><i class="bug"></i> bug −1 life</span>
+          </div>
+          <button class="btn" id="play">Play</button>
+          <p class="small">← → or A / D to move · or drag on the screen</p>
+        </div>
+      </div>
+
+      <div class="overlay" id="over" hidden>
+        <div class="panel">
+          <h2>Game over</h2>
+          <p class="big" id="final">0</p>
+          <form id="save">
+            <input id="name" maxlength="16" placeholder="Your name" autocomplete="nickname" required>
+            <button class="btn">Save score</button>
+          </form>
+          <ol class="board" id="board"></ol>
+          <p class="small" id="board-pod"></p>
+          <button class="btn ghost" id="again">Play again</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="where">
+      <h2 id="where-title">Where am I running?</h2>
+      <dl>
+        <dt>Namespace</dt><dd id="m-ns">…</dd>
+        <dt>Pod</dt><dd id="m-pod">…</dd>
+        <dt>Pod IP</dt><dd id="m-ip">…</dd>
+        <dt>Node</dt><dd id="m-node">…</dd>
+        <dt>Uptime</dt><dd id="m-up">…</dd>
+        <dt>Version</dt><dd id="m-ver">…</dd>
+        <dt>Difficulty</dt><dd id="m-diff">…</dd>
+      </dl>
+    </footer>
+  </main>
+  <script src="/game.js"></script>
+</body>
+</html>

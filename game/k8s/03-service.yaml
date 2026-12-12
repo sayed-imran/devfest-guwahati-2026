@@ -1,0 +1,14 @@
+# ClusterIP: reachable inside the cluster only. From your laptop:
+#   kubectl port-forward svc/chai-catch 8080:80   ->  http://localhost:8080
+apiVersion: v1
+kind: Service
+metadata:
+  name: chai-catch
+  labels: { app: chai-catch }
+spec:
+  type: ClusterIP
+  selector: { app: chai-catch }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

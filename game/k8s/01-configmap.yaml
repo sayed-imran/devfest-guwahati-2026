@@ -1,0 +1,13 @@
+# Configuration lives outside the image. Change a value, re-apply, then
+#   kubectl rollout restart deployment/chai-catch
+# and watch the pods roll over to the new settings.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chai-catch-config
+data:
+  GAME_TITLE: "Chai Catch"
+  THEME_COLOR: "#34A853"       # try #4285F4, #EA4335 or #FBBC04
+  DIFFICULTY: "normal"          # easy | normal | hard
+  WELCOME_MESSAGE: "Catch the tea leaves, dodge the bugs!"
+  STARTUP_DELAY_SECONDS: "5"    # readiness probe waits for this
