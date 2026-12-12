@@ -1,0 +1,106 @@
+# Build Chai Catch, push it to Artifact Registry, deploy it to GKE.
+#
+# There are no keys or secrets here. GitHub gives each run a short-lived OIDC
+# token; Google's Workload Identity Federation checks it came from this repo and
+# swaps it for a short-lived Google token.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "game/**"
+      - "!game/**/*.md"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:          # "Run workflow" button in the Actions tab
+
+# One deployment at a time; never cancel one halfway through a rollout.
+concurrency:
+  group: deploy-sayed-imran
+  cancel-in-progress: false
+
+permissions:
+  contents: read              # check out the code
+  id-token: write             # ask GitHub for the OIDC token
+
+env:
+  WIF_PROVIDER: projects/970633792422/locations/global/workloadIdentityPools/github/providers/github-actions
+  SERVICE_ACCOUNT: github-actions@sinuous-cat-464912-q0.iam.gserviceaccount.com
+  REGISTRY: asia-south1-docker.pkg.dev
+  IMAGE: asia-south1-docker.pkg.dev/sinuous-cat-464912-q0/devfest/chai-catch
+  CLUSTER: devfest-guwahati
+  CLUSTER_LOCATION: asia-south1-a
+  NAMESPACE: sayed-imran
+
+jobs:
+  build:
+    name: Build and push image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Sign in to Google Cloud (WIF, no keys)
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Sign in to Artifact Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: game
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}   # every commit gets its own image
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to GKE
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Sign in to Google Cloud (WIF, no keys)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.SERVICE_ACCOUNT }}
+
+      - name: Get cluster credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.CLUSTER_LOCATION }}
+          namespace: ${{ env.NAMESPACE }}
+
+      - name: Deploy this commit
+        run: |
+          kubectl apply -n "$NAMESPACE" -f game/k8s/01-configmap.yaml -f game/k8s/03-service.yaml
+          # Same manifest the students use, with this commit's image and version filled in.
+          kubectl set image --local -f game/k8s/02-deployment.yaml game="$IMAGE:$GITHUB_SHA" -o yaml \
+            | kubectl set env --local -f - APP_VERSION="${GITHUB_SHA::7}" -o yaml \
+            | kubectl apply -n "$NAMESPACE" -f -
+
+      - name: Wait for the rollout
+        run: kubectl rollout status deployment/chai-catch -n "$NAMESPACE" --timeout=180s
+
+      - name: Show what is running
+        if: always()
+        run: |
+          kubectl get deployment,pods,service -n "$NAMESPACE" -o wide
+          kubectl get events -n "$NAMESPACE" --sort-by=.lastTimestamp | tail -n 15
