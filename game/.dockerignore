@@ -3,3 +3,5 @@ npm-debug.log
 k8s
 *.md
 .git
+test
+eslint.config.mjs

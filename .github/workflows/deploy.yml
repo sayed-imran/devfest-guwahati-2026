@@ -1,8 +1,15 @@
-# Build Chai Catch, push it to Artifact Registry, deploy it to GKE.
+# From git push to a running pod:
 #
-# There are no keys or secrets here. GitHub gives each run a short-lived OIDC
-# token; Google's Workload Identity Federation checks it came from this repo and
-# swaps it for a short-lived Google token.
+#   commit on main -> lint and test -> build image -> scan image -> push to Artifact Registry
+#                  -> checks green? -> auth to GKE -> apply and watch rollout -> live
+#
+# Each job needs the one before it, so a failure stops the line: the cluster keeps
+# running the old version until a fix is pushed, which starts again from the top.
+#
+# There are no keys or secrets here. GitHub gives a job a short-lived OIDC token;
+# Google's Workload Identity Federation (WIF) checks it came from this repo and
+# swaps it for a short-lived Google token. Only the two jobs that talk to Google
+# are allowed to ask for one (id-token: write).
 name: Build and deploy
 
 on:
@@ -20,26 +27,92 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read              # check out the code
-  id-token: write             # ask GitHub for the OIDC token
+  contents: read
 
 env:
   WIF_PROVIDER: projects/970633792422/locations/global/workloadIdentityPools/github/providers/github-actions
   SERVICE_ACCOUNT: github-actions@sinuous-cat-464912-q0.iam.gserviceaccount.com
   REGISTRY: asia-south1-docker.pkg.dev
-  IMAGE: asia-south1-docker.pkg.dev/sinuous-cat-464912-q0/devfest/chai-catch
+  IMAGE: asia-south1-docker.pkg.dev/sinuous-cat-464912-q0/devfest/chai-catch:${{ github.sha }}
   CLUSTER: devfest-guwahati
   CLUSTER_LOCATION: asia-south1-a
   NAMESPACE: sayed-imran
 
 jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: game
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22       # same major version as the Dockerfile
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test
+
   build:
-    name: Build and push image
+    name: Build image
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build with buildx
+        uses: docker/build-push-action@v7
+        with:
+          context: game
+          platforms: linux/amd64
+          tags: ${{ env.IMAGE }}
+          outputs: type=docker,dest=${{ runner.temp }}/image.tar   # a file, not pushed yet
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Hand this exact image to the next jobs: what gets scanned is what gets pushed.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          compression-level: 0
+          retention-days: 1
 
+  scan:
+    name: Scan image
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+      # Pinned to a commit, not a tag: this action's tags were hijacked in March 2026.
+      - name: Scan with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: image.tar
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true    # only fail on problems we can actually fix
+          exit-code: "1"
+
+  push:
+    name: Push to Artifact Registry
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
       - name: Sign in to Google Cloud (WIF, no keys)
         id: auth
         uses: google-github-actions/auth@v3
@@ -47,57 +120,88 @@ jobs:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
           service_account: ${{ env.SERVICE_ACCOUNT }}
           token_format: access_token
-
+          create_credentials_file: false
       - name: Sign in to Artifact Registry
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: oauth2accesstoken
           password: ${{ steps.auth.outputs.access_token }}
+      - name: Push the scanned image
+        run: |
+          docker load --input image.tar
+          docker push "$IMAGE"
 
-      - uses: docker/setup-buildx-action@v4
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: game
-          platforms: linux/amd64
-          push: true
-          tags: ${{ env.IMAGE }}:${{ github.sha }}   # every commit gets its own image
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+  gate:
+    name: Checks green?
+    needs: [test, build, scan, push]
+    if: always()                  # also report when something above failed
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every check must have passed
+        env:
+          TEST: ${{ needs.test.result }}
+          BUILD: ${{ needs.build.result }}
+          SCAN: ${{ needs.scan.result }}
+          PUSH: ${{ needs.push.result }}
+        run: |
+          {
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| Lint and test | $TEST |"
+            echo "| Build image | $BUILD |"
+            echo "| Scan image | $SCAN |"
+            echo "| Push to Artifact Registry | $PUSH |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$TEST $BUILD $SCAN $PUSH" != "success success success success" ]]; then
+            echo "::error::Not deploying. Fix the failed check and push again."
+            exit 1
+          fi
 
   deploy:
     name: Deploy to GKE
-    needs: build
+    needs: gate
+    if: needs.gate.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
 
-      - name: Sign in to Google Cloud (WIF, no keys)
+      - name: Auth to GKE - sign in to Google Cloud (WIF, no keys)
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
           service_account: ${{ env.SERVICE_ACCOUNT }}
 
-      - name: Get cluster credentials
+      - name: Auth to GKE - get cluster credentials
         uses: google-github-actions/get-gke-credentials@v3
         with:
           cluster_name: ${{ env.CLUSTER }}
           location: ${{ env.CLUSTER_LOCATION }}
           namespace: ${{ env.NAMESPACE }}
 
-      - name: Deploy this commit
+      - name: Apply
         run: |
           kubectl apply -n "$NAMESPACE" -f game/k8s/01-configmap.yaml -f game/k8s/03-service.yaml
           # Same manifest the students use, with this commit's image and version filled in.
-          kubectl set image --local -f game/k8s/02-deployment.yaml game="$IMAGE:$GITHUB_SHA" -o yaml \
+          kubectl set image --local -f game/k8s/02-deployment.yaml game="$IMAGE" -o yaml \
             | kubectl set env --local -f - APP_VERSION="${GITHUB_SHA::7}" -o yaml \
             | kubectl apply -n "$NAMESPACE" -f -
 
-      - name: Wait for the rollout
+      - name: Watch rollout
         run: kubectl rollout status deployment/chai-catch -n "$NAMESPACE" --timeout=180s
+
+      - name: Live - ask the running game which version it is
+        run: |
+          kubectl port-forward -n "$NAMESPACE" svc/chai-catch 8080:80 >/dev/null &
+          info="$(curl -fsS --retry 10 --retry-delay 1 --retry-all-errors localhost:8080/api/info)"
+          echo "$info" | jq .
+          test "$(echo "$info" | jq -r .version)" = "${GITHUB_SHA::7}"
+          echo "$info" | jq -r '"### Live: version \(.version)\n\nPod `\(.pod)` in namespace `\(.namespace)` on node `\(.node)`"' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Show what is running
         if: always()

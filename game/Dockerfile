@@ -12,6 +12,12 @@ ENV NODE_ENV=production PORT=8080
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 
+# npm has done its job. The running game never needs it, and its bundled packages
+# are what a vulnerability scan of this image complains about, so leave it out.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 COPY server.js ./
 COPY public ./public
 

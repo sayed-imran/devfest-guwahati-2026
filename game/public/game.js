@@ -74,9 +74,9 @@
   // ---- update ----
   function update(dt) {
     const accel = 2600, maxV = 520;
-    let dir = (keys.has("arrowright") || keys.has("d") ? 1 : 0) - (keys.has("arrowleft") || keys.has("a") ? 1 : 0);
+    const dir = (keys.has("arrowright") || keys.has("d") ? 1 : 0) - (keys.has("arrowleft") || keys.has("a") ? 1 : 0);
     if (dir) { basket.vx += dir * accel * dt; targetX = null; }
-    else if (targetX != null) basket.vx = (targetX - basket.x) * 12;
+    else if (targetX !== null) basket.vx = (targetX - basket.x) * 12;
     else basket.vx *= Math.pow(0.0005, dt);
     basket.vx = Math.max(-maxV * 1.6, Math.min(maxV * 1.6, basket.vx));
     basket.x = Math.max(basket.w / 2, Math.min(W - basket.w / 2, basket.x + basket.vx * dt));
